@@ -1,0 +1,39 @@
+# Assignment 3 – Part 1: Node Internals
+
+## 1. What is the Node.js Event Loop?
+The event loop is the mechanism that lets Node.js (single-threaded JavaScript) do non-blocking I/O. It continuously checks whether the call stack is empty and, if so, takes finished callbacks and runs them. It runs in phases: **timers** (setTimeout/setInterval) → **pending callbacks** → **idle/prepare** → **poll** (I/O callbacks) → **check** (setImmediate) → **close callbacks**. `process.nextTick` and Promise microtasks run between phases/after each callback.
+
+## 2. What is Libuv and what role does it play?
+Libuv is a cross-platform C library that Node.js is built on. It provides the **event loop**, asynchronous I/O (using epoll on Linux, kqueue on macOS, IOCP on Windows), the **thread pool**, timers, networking, file system and DNS operations. It hides OS differences so Node.js behaves the same everywhere.
+
+## 3. How does Node.js handle asynchronous operations under the hood?
+When JS calls an async API (e.g. `fs.readFile`), Node passes it through its C++ bindings to libuv. Libuv either uses the OS's async mechanism (network sockets) or sends the work to a **worker thread** in the thread pool (fs, crypto, zlib, dns.lookup). The main thread keeps running. When the work finishes, its callback is placed in a queue, and the event loop pushes it onto the call stack once the stack is empty.
+
+## 4. Call Stack vs Event Queue vs Event Loop
+- **Call Stack:** LIFO structure where JavaScript functions are executed one at a time.
+- **Event (Callback) Queue:** where callbacks of finished async operations wait to be executed (Promise callbacks wait in the separate microtask queue, which has higher priority).
+- **Event Loop:** the process that watches the call stack and, when it is empty, moves the next callback from the queue to the stack.
+
+## 5. What is the Node.js Thread Pool and how to set its size?
+It is a pool of worker threads managed by libuv, used for expensive or blocking operations that have no async OS support: file system, `crypto` (pbkdf2, scrypt, randomBytes), `zlib`, and `dns.lookup`. The default size is **4** (max **1024**).
+
+Set it with the `UV_THREADPOOL_SIZE` environment variable:
+```bash
+UV_THREADPOOL_SIZE=8 node index.js          # Linux / macOS
+set UV_THREADPOOL_SIZE=8 && node index.js   # Windows (cmd)
+```
+or at the very top of the entry file, before any pool work starts: `process.env.UV_THREADPOOL_SIZE = 8;`
+
+## 6. How does Node.js handle blocking and non-blocking code?
+- **Blocking:** the code stops the event loop until it finishes, so nothing else can run (e.g. `fs.readFileSync`, long `for` loops, heavy JSON parsing).
+- **Non-blocking:** the operation is handed off (to the OS or the thread pool) and a callback/promise handles the result later, so the main thread stays free (e.g. `fs.readFile`, `fs.promises.readFile`, HTTP requests).
+
+```js
+const fs = require("fs");
+const data = fs.readFileSync("a.txt");          // blocking: next line waits
+console.log("after sync read");
+
+fs.readFile("a.txt", (err, d) => console.log("file read")); // non-blocking
+console.log("runs before the file is read");
+```
+For CPU-heavy work, use `worker_threads` or `cluster` so the event loop is not blocked.
